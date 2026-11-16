@@ -461,6 +461,14 @@ window.i18n.locale_data = {
          null,
          "%s etiquetas"
       ],
+      "Edit inventory code": [
+         null,
+         "Editar código de inventario"
+      ],
+      "In package %s, also booked: %s": [
+         null,
+         "Dentro de %s, también reservado: %s"
+      ],
       "Tags": [
          null,
          "Etiquetas"

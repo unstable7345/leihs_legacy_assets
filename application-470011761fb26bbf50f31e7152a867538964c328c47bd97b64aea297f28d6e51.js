@@ -57272,7 +57272,7 @@ This script provides functionalities for the interactivity with the topbar searc
   window.App.Availability = (function(superClass) {
     extend(Availability, superClass);
 
-    Availability.configure("Availability", "inventory_pool_id", "model_id", "changes", "changes_by_window", "changes_by_period", "total_borrowable", "total_rentable", "in_stock");
+    Availability.configure("Availability", "inventory_pool_id", "model_id", "changes", "changes_by_window", "changes_by_period", "total_borrowable", "total_rentable", "in_stock", "packages");
 
     Availability.belongsTo("inventory_pool", "App.InventoryPool", "inventory_pool_id");
 
@@ -70408,12 +70408,6 @@ var _extends = Object.assign || function (target) { for (var i = 1; i < argument
       this.setState({ search_term: event.target.value }, this._writeFilterAndDelayedReloadList);
     },
 
-    _onCheckboxChange: function (event, attribute) {
-      // NOTE: Never preveent default for checkboxes.
-      this.state[attribute] = event.target.checked;
-      this.setState(this.state, this._writeFilterAndReloadList);
-    },
-
     _inventoryParams: function (page) {
       return _.extend(this._prepareParams(), {
         page: page,
@@ -70773,10 +70767,10 @@ var _extends = Object.assign || function (target) { for (var i = 1; i < argument
       if (showCategories && this.state.tabConfig.type != 'option') {
         return React.createElement(
           'div',
-          { className: 'row' },
+          { className: 'row', style: { display: 'flex' } },
           React.createElement(
             'div',
-            { className: 'col1of6 padding-right-xs' },
+            { className: 'padding-right-xs', style: { flex: '0 0 48px' } },
             React.createElement(
               'button',
               { onClick: this._toggleCategories, className: 'button inset width-full height-full no-padding text-align-center', id: 'categories-toggle' },
@@ -70785,7 +70779,7 @@ var _extends = Object.assign || function (target) { for (var i = 1; i < argument
           ),
           React.createElement(
             'div',
-            { className: 'col5of6' },
+            { style: { flex: '1 1 auto' } },
             React.createElement('input', { value: this.state.search_term, onChange: this._onSearchChange, autoComplete: 'off', className: 'width-full', id: 'list-search', name: 'input', placeholder: _jed('Search...'), type: 'text' })
           )
         );
@@ -71006,13 +71000,11 @@ var _extends = Object.assign || function (target) { for (var i = 1; i < argument
       var _this14 = this;
 
       var formClass = 'row margin-bottom-xs';
-      var formClass2 = 'col6of8';
+      var formClass2 = 'col4of8';
       if (this.state.tabConfig.type == 'option') {
         formClass += ' hidden';
         formClass2 += ' hidden';
       }
-
-      var checkboxesStyle = {};
 
       return React.createElement(
         'div',
@@ -71113,7 +71105,7 @@ var _extends = Object.assign || function (target) { for (var i = 1; i < argument
           { className: 'row' },
           React.createElement(
             'div',
-            { className: 'col2of8 padding-right-xs' },
+            { className: 'col4of8 padding-right-xs' },
             this._renderToggleAndSearch()
           ),
           React.createElement(
@@ -71124,67 +71116,27 @@ var _extends = Object.assign || function (target) { for (var i = 1; i < argument
               { className: 'row' },
               React.createElement(
                 'div',
-                { className: 'col1of5 padding-right-xs' },
-                React.createElement(
-                  'label',
-                  { className: 'button inset white width-full height-xxs', htmlFor: 'owned', style: checkboxesStyle },
-                  React.createElement('input', { checked: this.state.owned, autoComplete: 'off', id: 'owned', name: 'owned', type: 'checkbox', onChange: function (event) {
-                      return _this14._onCheckboxChange(event, 'owned');
-                    } }),
-                  React.createElement(
-                    'span',
-                    null,
-                    _jed('Owned')
-                  )
-                )
-              ),
-              React.createElement(
-                'div',
-                { className: 'col1of5 padding-right-xs' },
-                React.createElement(
-                  'label',
-                  { className: 'button inset white width-full height-xxs', htmlFor: 'in_stock', style: checkboxesStyle },
-                  React.createElement('input', { checked: this.state.in_stock, autoComplete: 'off', id: 'in_stock', name: 'in_stock', type: 'checkbox', onChange: function (event) {
-                      return _this14._onCheckboxChange(event, 'in_stock');
-                    } }),
-                  React.createElement(
-                    'span',
-                    null,
-                    _jed('In Stock')
-                  )
-                )
-              ),
-              React.createElement(
-                'div',
-                { className: 'col1of5 padding-right-xs' },
-                React.createElement(
-                  'label',
-                  { className: 'button inset white width-full height-xxs', htmlFor: 'incomplete', style: checkboxesStyle },
-                  React.createElement('input', { checked: this.state.incomplete, autoComplete: 'off', id: 'incomplete', name: 'incomplete', type: 'checkbox', onChange: function (event) {
-                      return _this14._onCheckboxChange(event, 'incomplete');
-                    } }),
-                  React.createElement(
-                    'span',
-                    null,
-                    _jed('Incomplete')
-                  )
-                )
-              ),
-              React.createElement(
-                'div',
-                { className: 'col1of5 padding-right-xs' },
-                React.createElement(
-                  'label',
-                  { className: 'button inset white width-full height-xxs', htmlFor: 'broken', style: checkboxesStyle },
-                  React.createElement('input', { checked: this.state.broken, autoComplete: 'off', id: 'broken', name: 'broken', type: 'checkbox', onChange: function (event) {
-                      return _this14._onCheckboxChange(event, 'broken');
-                    } }),
-                  React.createElement(
-                    'span',
-                    null,
-                    _jed('Broken')
-                  )
-                )
+                { className: 'col1of2 padding-right-xs' },
+                React.createElement(InventoryFilterMultiSelect, {
+                  name: 'status',
+                  onChange: function (values) {
+                    return _this14.setState({
+                      owned: _.contains(values, 'owned'),
+                      in_stock: _.contains(values, 'in_stock'),
+                      incomplete: _.contains(values, 'incomplete'),
+                      broken: _.contains(values, 'broken')
+                    }, _this14._writeFilterAndReloadList);
+                  },
+                  value: _.filter(['owned', 'in_stock', 'incomplete', 'broken'], function (key) {
+                    return _this14.state[key];
+                  }),
+                  allLabel: _jed('Status'),
+                  clearLabel: _jed('All'),
+                  severalLabel: function (count) {
+                    return _jed('Status') + ' (' + count + ')';
+                  },
+                  values: [{ value: 'owned', label: _jed('Owned') }, { value: 'in_stock', label: _jed('In Stock') }, { value: 'incomplete', label: _jed('Incomplete') }, { value: 'broken', label: _jed('Broken') }]
+                })
               ),
               React.createElement(DatePickerWithInput, { value: this.state.before_last_check, onChange: this._onDateChange, customRenderer: this._customRenderer })
             )
@@ -71200,7 +71152,7 @@ var _extends = Object.assign || function (target) { for (var i = 1; i < argument
     _customRenderer: function (arguments) {
       return React.createElement(
         'div',
-        { className: 'col1of5 padding-right-xs' },
+        { className: 'col1of2 padding-right-xs' },
         React.createElement(
           'label',
           { className: 'row' },
@@ -72312,7 +72264,7 @@ var _extends = Object.assign || function (target) { for (var i = 1; i < argument
               return _this2.props.onChange([]);
             },
             style: { display: 'block', padding: '4px 10px', fontSize: '12px', cursor: 'pointer' } },
-          this.props.allLabel
+          this.props.clearLabel || this.props.allLabel
         ),
         this.props.values.map(function (v) {
           return React.createElement(
