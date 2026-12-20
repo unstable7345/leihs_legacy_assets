@@ -58093,6 +58093,11 @@ This script provides functionalities for the interactivity with the topbar searc
     extend(Order, superClass);
 
     function Order() {
+      this.articleName = bind(this.articleName, this);
+      this.showsEndDate = bind(this.showsEndDate, this);
+      this.period = bind(this.period, this);
+      this.articleNames = bind(this.articleNames, this);
+      this.articles = bind(this.articles, this);
       this.concatenatedPurposes = bind(this.concatenatedPurposes, this);
       this.quantity = bind(this.quantity, this);
       this.isAvailable = bind(this.isAvailable, this);
@@ -58136,6 +58141,76 @@ This script provides functionalities for the interactivity with the topbar searc
 
     Order.prototype.concatenatedPurposes = function() {
       return this.purpose;
+    };
+
+    Order.prototype.articles = function() {
+      var i, key, len, line, ref, ref1, rows;
+      rows = {};
+      ref = this.reservations().all();
+      for (i = 0, len = ref.length; i < len; i++) {
+        line = ref[i];
+        key = [(ref1 = line.model_id) != null ? ref1 : line.option_id, line.start_date, line.start_time, line.end_date, line.end_time].join("|");
+        if (rows[key] == null) {
+          rows[key] = {
+            name: this.articleName(line),
+            quantity: 0,
+            start_date: line.start_date,
+            start_time: line.start_time,
+            end_date: line.end_date,
+            end_time: line.end_time,
+            several_days: this.showsEndDate(line)
+          };
+        }
+        rows[key].quantity += line.quantity;
+      }
+      return _.sortBy(_.values(rows), function(row) {
+        return [row.start_date, row.start_time, row.end_date, row.end_time, row.name].join("|");
+      });
+    };
+
+    Order.prototype.articleNames = function() {
+      return _.uniq(_.pluck(this.articles(), "name")).join(", ");
+    };
+
+    Order.prototype.period = function() {
+      var articles, first, last, period;
+      articles = this.articles();
+      if (!articles.length) {
+        return;
+      }
+      first = _.first(_.sortBy(articles, function(a) {
+        var ref;
+        return a.start_date + " " + ((ref = a.start_time) != null ? ref : "");
+      }));
+      last = _.last(_.sortBy(articles, function(a) {
+        var ref;
+        return a.end_date + " " + ((ref = a.end_time) != null ? ref : "24");
+      }));
+      period = {
+        start_date: first.start_date,
+        start_time: first.start_time,
+        end_date: last.end_date,
+        end_time: last.end_time,
+        duration: this.getMaxDuration(),
+        count: _.uniq(_.map(articles, function(a) {
+          return [a.start_date, a.start_time, a.end_date, a.end_time].join("|");
+        })).length
+      };
+      period.several_days = this.showsEndDate(period);
+      period.countText = _jed((_.some(articles, function(a) {
+        return a.start_time != null;
+      }) ? "%s time slots" : "%s periods"), period.count);
+      return period;
+    };
+
+    Order.prototype.showsEndDate = function(period) {
+      return (period.end_time == null) || period.start_date !== period.end_date;
+    };
+
+    Order.prototype.articleName = function(line) {
+      var record, ref, ref1;
+      record = line.model_id != null ? (ref = App.Model.exists(line.model_id)) != null ? ref : App.Software.exists(line.model_id) : App.Option.exists(line.option_id);
+      return (ref1 = record != null ? record.name() : void 0) != null ? ref1 : "?";
     };
 
     return Order;
@@ -59006,6 +59081,21 @@ This script provides functionalities for the interactivity with the topbar searc
     },
     day: function(date) {
       return moment(date).format("dddd");
+    },
+    weekdayAndDate: function(date) {
+      var format;
+      format = i18n.date.L;
+      if (moment(date).year() === moment().year()) {
+        format = format.replace(/[^DM]*YYYY[^DM]*/, "");
+      }
+      return moment(date).format("ddd " + format);
+    },
+    timeOfDay: function(time) {
+      if (time) {
+        return time.substr(0, 5);
+      } else {
+        return "";
+      }
     },
     dateAndTime: function(date) {
       return ($.views.tags.diffToday.render(date)) + " " + (moment(date).format("LT"));

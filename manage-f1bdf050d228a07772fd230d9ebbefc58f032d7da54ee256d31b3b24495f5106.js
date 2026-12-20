@@ -8938,6 +8938,9 @@
         return function() {
           var line;
           line = trigger.closest(".line");
+          if (_this.approved != null) {
+            return _this.approved(line, order);
+          }
           if (line != null) {
             return line.html(App.Render("manage/views/orders/line_approved", order, {
               accessRight: App.AccessRight,
@@ -8957,7 +8960,7 @@
               line: line,
               trigger: trigger,
               error: response.responseText,
-              done: _this.done
+              done: done
             });
             return App.Button.enable(trigger);
           };
@@ -9418,30 +9421,50 @@
     extend(OrdersIndexController, superClass);
 
     OrdersIndexController.prototype.elements = {
-      "#contracts": "list"
+      "#contracts": "list",
+      "[data-toggle-all-orders]": "toggleAllButton"
+    };
+
+    OrdersIndexController.prototype.events = {
+      "click [data-order-toggle]": "toggle",
+      "click [data-toggle-all-orders]": "toggleAll"
     };
 
     function OrdersIndexController() {
+      this.updateToggleAll = bind(this.updateToggleAll, this);
+      this.allExpanded = bind(this.allExpanded, this);
+      this.setExpanded = bind(this.setExpanded, this);
+      this.toggleAll = bind(this.toggleAll, this);
+      this.toggle = bind(this.toggle, this);
+      this.orderRejected = bind(this.orderRejected, this);
+      this.orderApproved = bind(this.orderApproved, this);
+      this.renderLine = bind(this.renderLine, this);
+      this.renderOptions = bind(this.renderOptions, this);
       this.render = bind(this.render, this);
       this.fetchUsers = bind(this.fetchUsers, this);
+      this.fetchArticles = bind(this.fetchArticles, this);
       this.fetchReservations = bind(this.fetchReservations, this);
       this.fetchOrders = bind(this.fetchOrders, this);
       this.fetch = bind(this.fetch, this);
       this.reset = bind(this.reset, this);
+      var rejecting;
       OrdersIndexController.__super__.constructor.apply(this, arguments);
-      new App.LinesCellTooltipController({
-        el: this.el
-      });
+      this.expanded = false;
       new App.UserCellTooltipController({
         el: this.el
       });
       new App.OrdersApproveController({
-        el: this.el
+        el: this.el,
+        approved: this.orderApproved
       });
-      new App.OrdersRejectController({
+      rejecting = new App.OrdersRejectController({
         el: this.el,
         async: true,
-        callback: this.orderRejected
+        callback: (function(_this) {
+          return function(reason) {
+            return _this.orderRejected(rejecting, reason);
+          };
+        })(this)
       });
       this.pagination = new App.OrdersPaginationController({
         el: this.list,
@@ -9482,9 +9505,11 @@
         return function() {
           return _this.fetchUsers(page).done(function() {
             return _this.fetchReservations(page, function() {
-              if (_this.orders[page]) {
-                return _this.render(target, _this.orders[page], page);
-              }
+              return _this.fetchArticles(page, function() {
+                if (_this.orders[page]) {
+                  return _this.render(target, _this.orders[page], page);
+                }
+              });
             });
           });
         };
@@ -9553,6 +9578,43 @@
       })(this));
     };
 
+    OrdersIndexController.prototype.fetchArticles = function(page, callback) {
+      var done, i, j, key, klass, len, len1, missing, ref, ref1, request, requests, reservations, results;
+      reservations = _.flatten(_.map(this.orders[page], function(o) {
+        return o.reservations().all();
+      }));
+      missing = function(klass, key) {
+        return _.filter(_.uniq(_.compact(_.pluck(reservations, key))), function(id) {
+          return klass.exists(id) == null;
+        });
+      };
+      requests = [];
+      ref = [[App.Model, "model_id"], [App.Option, "option_id"]];
+      for (i = 0, len = ref.length; i < len; i++) {
+        ref1 = ref[i], klass = ref1[0], key = ref1[1];
+        _(missing(klass, key)).each_slice(50, function(slice) {
+          return requests.push(klass.ajaxFetch({
+            data: $.param({
+              ids: slice,
+              paginate: false
+            })
+          }));
+        });
+      }
+      if (!requests.length) {
+        return callback();
+      }
+      done = _.after(requests.length, callback);
+      results = [];
+      for (j = 0, len1 = requests.length; j < len1; j++) {
+        request = requests[j];
+        results.push(request.always(function() {
+          return done();
+        }));
+      }
+      return results;
+    };
+
     OrdersIndexController.prototype.fetchUsers = function(page) {
       var ids;
       ids = _.filter(_.map(this.orders[page], function(c) {
@@ -9594,16 +9656,75 @@
     OrdersIndexController.prototype.render = function(target, data, page) {
       var nextPage;
       target.removeClass('loading-page');
-      target.html(App.Render("manage/views/orders/line", data, {
-        accessRight: App.AccessRight,
-        currentUserRole: App.User.current.role
-      }));
+      target.html(App.Render("manage/views/orders/table/line", data, this.renderOptions()));
       if (!this.finished && $('.loading-page').length === 0) {
         nextPage = page + 1;
-        return this.list.append(App.Render("manage/views/lists/loading_page", nextPage, {
+        this.list.append(App.Render("manage/views/lists/loading_page", nextPage, {
           page: nextPage
         }));
       }
+      return this.updateToggleAll();
+    };
+
+    OrdersIndexController.prototype.renderOptions = function() {
+      return {
+        accessRight: App.AccessRight,
+        currentUserRole: App.User.current.role,
+        expanded: this.expanded
+      };
+    };
+
+    OrdersIndexController.prototype.renderLine = function(line, order) {
+      var expanded;
+      expanded = line.find("[data-order-toggle]").attr("aria-expanded") === "true";
+      return line.html(App.Render("manage/views/orders/table/content", order, $.extend(this.renderOptions(), {
+        expanded: expanded
+      })));
+    };
+
+    OrdersIndexController.prototype.orderApproved = function(line, order) {
+      order.state = "approved";
+      return this.renderLine(line, order);
+    };
+
+    OrdersIndexController.prototype.orderRejected = function(rejecting, reason) {
+      var order;
+      order = rejecting.order;
+      order.state = "rejected";
+      order.reject_reason = reason;
+      return this.renderLine(rejecting.trigger.closest(".line"), order);
+    };
+
+    OrdersIndexController.prototype.toggle = function(e) {
+      var button;
+      button = $(e.currentTarget);
+      this.setExpanded(button, button.attr("aria-expanded") !== "true");
+      return this.updateToggleAll();
+    };
+
+    OrdersIndexController.prototype.toggleAll = function() {
+      var button, i, len, ref;
+      this.expanded = !this.allExpanded();
+      ref = this.list.find("[data-order-toggle]");
+      for (i = 0, len = ref.length; i < len; i++) {
+        button = ref[i];
+        this.setExpanded($(button), this.expanded);
+      }
+      return this.updateToggleAll();
+    };
+
+    OrdersIndexController.prototype.setExpanded = function(button, expanded) {
+      button.attr("aria-expanded", expanded);
+      return button.closest(".line").find(".order-articles").prop("hidden", !expanded);
+    };
+
+    OrdersIndexController.prototype.allExpanded = function() {
+      return !this.list.find("[data-order-toggle][aria-expanded='false']").length;
+    };
+
+    OrdersIndexController.prototype.updateToggleAll = function() {
+      this.toggleAllButton.toggleClass("invisible", !this.list.find("[data-order-toggle]").length);
+      return this.toggleAllButton.text(this.allExpanded() ? _jed("Close all") : _jed("Open all"));
     };
 
     return OrdersIndexController;
@@ -9662,7 +9783,7 @@
           }
         };
       })(this);
-      return callback.call(this);
+      return callback.call(this, comment);
     };
 
     OrdersRejectController.prototype.fetchData = function(record, callback) {
@@ -13655,6 +13776,8 @@
 (function($) {$.views.templates("manage/views/models/timeline_modal", "<div class=\'modal large hide fade ui-modal padding-inset-m padding-horizontal-l\' role=\'dialog\' tabindex=\'-1\'>\n  <div class=\'row padding-vertical-m\'>\n    <div class=\'col1of2\'>\n      <h3 class=\'headline-l\'>{{jed \"Availability Timeline\"/}}<\/h3>\n      <h3 class=\'headline-s light\'>{{>name()}}<\/h3>\n    <\/div>\n    <div class=\'col1of2\'>\n      <div class=\'float-right\'>\n        <a aria-hidden=\'true\' class=\'modal-close weak\' data-dismiss=\'modal\' title=\'{{jed \"close dialog\"/}}\' type=\'button\'>\n          {{jed \"Cancel\"/}}\n        <\/a>\n        <button aria-hidden=\'true\' class=\'button modal-close text-ellipsis weak white\' data-dismiss=\'modal\' title=\'{{jed \"close dialog\"/}}\' type=\'button\'>\n          {{jed \"Close\"/}}\n        <\/button>\n      <\/div>\n    <\/div>\n  <\/div>\n  <div class=\'row margin-top-m\'>\n    <div class=\'modal-body no-padding\'>\n      <div class=\'row\'>\n        <div class=\'position-absolute-topright width-full text-align-center\'>\n          <div id=\'loading\'>\n            <div class=\'height-m\'><\/div>\n            {{partial \"views/loading\"/}}\n          <\/div>\n        <\/div>\n        <iframe height=\'500px\' id=\'timeline\' src=\'/manage/{{current_inventory_pool_id/}}/models/{{>id}}/timeline\' width=\'100%\'><\/iframe>\n      <\/div>\n      <div class=\'row text-align-right\'>\n        <a class=\'button white modal-close\' href=\'/manage/{{current_inventory_pool_id/}}/models/{{>id}}/timeline\' target=\'_blank\'>\n          <i class=\'fa fa-resize-full\'><\/i>\n        <\/a>\n      <\/div>\n    <\/div>\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/models/tooltip", "<div class=\'row width-xxl font-size-m\'>\n  {{if image_url}}\n  <p>\n    <img class=\'max-size-xxs margin-horziontal-auto\' src=\'{{>image_url/}} style=\'max-width: 100px; max-height: 100px\'>\n  <\/p>\n  {{/if}}\n  <div class=\'row\'>\n    <div class=\'col1of3 text-align-right padding-right-s\'>\n      {{jed \"Product\"/}}:\n    <\/div>\n    <div class=\'col2of3\'>\n      <strong>{{>product}}<\/strong>\n    <\/div>\n  <\/div>\n  <div class=\'row\'>\n    <div class=\'col1of3 text-align-right padding-right-s\'>\n      {{jed \"Version\"/}}:\n    <\/div>\n    <div class=\'col2of3\'>\n      <strong>{{>version}}<\/strong>\n    <\/div>\n  <\/div>\n  <div class=\'row\'>\n    <div class=\'col1of3 text-align-right padding-right-s\'>\n      {{jed \"Manufacturer\"/}}:\n    <\/div>\n    <div class=\'col2of3\'>\n      <strong>{{>manufacturer}}<\/strong>\n    <\/div>\n  <\/div>\n  <div class=\'row\'>\n    <div class=\'col1of3 text-align-right padding-right-s\'>\n      {{jed \"Description\"/}}:\n    <\/div>\n    <div class=\'col2of3\'>\n      <strong>{{>description}}<\/strong>\n    <\/div>\n  <\/div>\n  <div class=\'row\'>\n    <div class=\'col1of3 text-align-right padding-right-s\'>\n      {{jed \"Internal Description\"/}}:\n    <\/div>\n    <div class=\'col2of3\'>\n      <strong>{{>internal_description}}<\/strong>\n    <\/div>\n  <\/div>\n  <div class=\'row\'>\n    <div class=\'col1of3 text-align-right padding-right-s\'>\n      {{jed \"Technical Details\"/}}:\n    <\/div>\n    <div class=\'col2of3\'>\n      <strong>{{>technical_detail}}<\/strong>\n    <\/div>\n  <\/div>\n  <div class=\'row\'>\n    <div class=\'col1of3 text-align-right padding-right-s\'>\n      {{jed \"Important notes for hand over\"/}}:\n    <\/div>\n    <div class=\'col2of3\'>\n      <strong>{{>hand_over_note}}<\/strong>\n    <\/div>\n  <\/div>\n  <div class=\'row\'>\n    <div class=\'col1of3 text-align-right padding-right-s\'>\n      {{jed \"Accessories\"/}}:\n    <\/div>\n    <div class=\'col2of3\'>\n      <strong>{{>accessory_names}}<\/strong>\n    <\/div>\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/options/line", "<div class=\'line row focus-hover-thin\' data-id=\'{{>id}}\' data-type=\'option\'>\n  <div class=\'col1of5 line-col text-align-center\'>{{>inventory_code}}<\/div>\n  <div class=\'col2of5 line-col text-align-left\'>\n    <strong>{{> name()}}<\/strong>\n  <\/div>\n  <div class=\'col1of5 line-col text-align-center\'>\n    {{money price/}}\n  <\/div>\n  <div class=\'col1of5 line-col line-actions padding-right-xs\'>\n    <a class=\'button white text-ellipsis\' href=\'{{>url(\'edit\')}}\'>\n      {{jed \"Edit Option\"/}}\n    <\/a>\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
+(function($) {$.views.templates("manage/views/orders/actions_approved", "<a class=\'button white text-ellipsis\' href=\'{{>user().url(\'hand_over\')}}\'>\n  {{if ~accessRight.atLeastRole(~currentUserRole, \"lending_manager\") }}\n  <i class=\'fa fa-mail-forward\'><\/i>\n  {{jed \"Hand Over\"/}}\n  {{else}}\n  {{jed \"Edit\"/}}\n  {{/if}}\n<\/a>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
+(function($) {$.views.templates("manage/views/orders/actions_submitted", "<div class=\'multibutton\'>\n  <a class=\'button white text-ellipsis\' data-order-approve>\n    <i class=\'fa fa-thumbs-up\'><\/i>\n    {{if to_be_verified()}}\n    {{jed \"Verify\"/}} + {{jed \"Approve\"/}}\n    {{else}}\n    {{jed \"Approve\"/}}\n    {{/if}}\n  <\/a>\n  <div class=\'dropdown-holder inline-block\'>\n    <div class=\'button white dropdown-toggle\'>\n      <div class=\'arrow down\'><\/div>\n    <\/div>\n    <ul class=\'dropdown right\'>\n      <li>\n        <a class=\'dropdown-item\' href=\'{{>editPath()}}\'>\n          <i class=\'fa fa-edit\'><\/i>\n          {{jed \"Edit\"/}}\n        <\/a>\n      <\/li>\n      <li>\n        <a class=\'dropdown-item red\' data-order-reject>\n          <i class=\'fa fa-thumbs-down\'><\/i>\n          {{jed \"Reject\"/}}\n        <\/a>\n      <\/li>\n    <\/ul>\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/orders/approval_failed_modal", "<div class=\'modal medium hide fade ui-modal padding-inset-m padding-horizontal-l\' role=\'dialog\' tabindex=\'-1\'>\n  <form>\n    <div class=\'row padding-vertical-m\'>\n      <div class=\'col1of2\'>\n        <h3 class=\'headline-l\'>{{jed \"Approval failed\"/}}<\/h3>\n        <h3 class=\'headline-s light\'>\n          {{>user().firstname}}\n          {{>user().lastname}}\n        <\/h3>\n      <\/div>\n      <div class=\'col1of2\'>\n        <div class=\'float-right\'>\n          <a aria-hidden=\'true\' class=\'modal-close weak\' data-dismiss=\'modal\' title=\'{{jed \"close dialog\"/}}\' type=\'button\'>\n            {{jed \"Cancel\"/}}\n          <\/a>\n          {{if ~accessRight.atLeastRole(~currentUserRole, \"lending_manager\") }}\n          <div class=\'multibutton\'>\n            <a class=\'button white text-ellipsis\' href=\'/manage/{{current_inventory_pool_id/}}/orders/{{>id}}/edit\'>\n              {{jed \"Edit Order\"/}}\n            <\/a>\n            <div class=\'dropdown-holder inline-block\'>\n              <div class=\'button white dropdown-toggle\'>\n                <div class=\'arrow down\'><\/div>\n              <\/div>\n              <ul class=\'dropdown right\'>\n                <li>\n                  <a class=\'dropdown-item\' data-approve-anyway>\n                    <i class=\'fa fa-thumbs-up\'><\/i>\n                    {{jed \"Approve anyway\"/}}\n                  <\/a>\n                <\/li>\n              <\/ul>\n            <\/div>\n          <\/div>\n          {{else}}\n          <a class=\'button white text-ellipsis\' href=\'/manage/{{current_inventory_pool_id/}}/orders/{{>id}}/edit\'>\n            {{jed \"Edit Order\"/}}\n          <\/a>\n          {{/if}}\n        <\/div>\n      <\/div>\n    <\/div>\n    <div class=\'row margin-top-m\'>\n      <div class=\'separated-bottom padding-bottom-m margin-bottom-m\'>\n        <div class=\'row margin-bottom-s emboss red padding-inset-s\'>\n          <p class=\'paragraph-s\'>\n            <strong>{{>error}}<\/strong>\n          <\/p>\n        <\/div>\n      <\/div>\n      <div class=\'modal-body\'>\n        {{for groupedLinesByDateRange(true)}}\n        <div class=\'padding-bottom-m margin-bottom-m no-last-child-margin\'>\n          <div class=\'row margin-bottom-s\'>\n            <div class=\'col1of2\'>\n              <p>\n                {{date start_date/}}{{if start_time}} <strong>{{>start_time.substr(0, 5)}}<\/strong>{{/if}}\n                -\n                {{date end_date/}}{{if end_time}} <strong>{{>end_time.substr(0, 5)}}<\/strong>{{/if}}\n              <\/p>\n            <\/div>\n            <div class=\'col1of2 text-align-right\'>\n              <strong>{{diffDatesInDays start_date end_date start_time end_time/}}<\/strong>\n            <\/div>\n          <\/div>\n          {{for reservations}}\n          <div class=\'row\'>\n            <div class=\'col1of8 text-align-center\'>\n              <div class=\'paragraph-s\'>\n                {{if subreservations}}\n                {{sum subreservations \"quantity\"/}}\n                {{else}}\n                {{> quantity}}\n                {{/if}}\n              <\/div>\n            <\/div>\n            <div class=\'col7of8\'>\n              <div class=\'paragraph-s\'>\n                <strong>{{>model().name()}}<\/strong>\n              <\/div>\n            <\/div>\n          <\/div>\n          {{/for}}\n        <\/div>\n        {{/for}}\n      <\/div>\n    <\/div>\n    <div class=\'row separated-top padding-top-m\'>\n      <div class=\'col1of1 padding-bottom-s\'>\n        <p>{{jed \"Write a comment... (your comment will be part of the confirmation e-mail)\"/}}<\/p>\n      <\/div>\n      <textarea autofocus=\'autofocus\' class=\'col1of1 height-s\' id=\'comment\' name=\'comment\'>{{>~comment}}<\/textarea>\n    <\/div>\n  <\/form>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/orders/approve_with_comment_modal", "<div class=\'modal medium hide fade ui-modal padding-inset-m padding-horizontal-l\' role=\'dialog\' tabindex=\'-1\'>\n  <div class=\'row padding-vertical-m\'>\n    <div class=\'col1of2\'>\n      <h3 class=\'headline-l\'>{{jed \"Approve order\"/}}<\/h3>\n      <h3 class=\'headline-s light\'>\n        {{>user().firstname}}\n        {{>user().lastname}}\n      <\/h3>\n    <\/div>\n    <div class=\'col1of2\'>\n      <div class=\'float-right\'>\n        <a aria-hidden=\'true\' class=\'modal-close weak\' data-dismiss=\'modal\' title=\'{{jed \"close dialog\"/}}\' type=\'button\'>\n          {{jed \"Cancel\"/}}\n        <\/a>\n        <button class=\'button green text-ellipsis\' data-id=\'{{>id}}\' data-order-approve>\n          <i class=\'fa fa-thumbs-up\'><\/i>\n          {{jed \"Approve\"/}}\n        <\/button>\n      <\/div>\n    <\/div>\n  <\/div>\n  <div class=\'row margin-top-m\'>\n    <div class=\'modal-body\'>\n      {{for groupedLinesByDateRange(true)}}\n      <div class=\'padding-bottom-m margin-bottom-m no-last-child-margin\'>\n        <div class=\'row margin-bottom-s\'>\n          <div class=\'col1of2\'>\n            <p>\n              {{date start_date/}}{{if start_time}} <strong>{{>start_time.substr(0, 5)}}<\/strong>{{/if}}\n              -\n              {{date end_date/}}{{if end_time}} <strong>{{>end_time.substr(0, 5)}}<\/strong>{{/if}}\n            <\/p>\n          <\/div>\n          <div class=\'col1of2 text-align-right\'>\n            <strong>{{diffDatesInDays start_date end_date start_time end_time/}}<\/strong>\n          <\/div>\n        <\/div>\n        {{for reservations}}\n        <div class=\'row\'>\n          <div class=\'col1of8 text-align-center\'>\n            <div class=\'paragraph-s\'>\n              {{if subreservations}}\n              {{sum subreservations \"quantity\"/}}\n              {{else}}\n              {{> quantity}}\n              {{/if}}\n            <\/div>\n          <\/div>\n          <div class=\'col7of8\'>\n            <div class=\'paragraph-s\'>\n              <strong>{{>model().name()}}<\/strong>\n            <\/div>\n          <\/div>\n        <\/div>\n        {{/for}}\n      <\/div>\n      {{/for}}\n    <\/div>\n  <\/div>\n  <div class=\'row separated-top padding-top-m\'>\n    <div class=\'col1of1 padding-bottom-s\'>\n      <p>{{jed \"Write a comment... (your comment will be part of the confirmation e-mail)\"/}}<\/p>\n    <\/div>\n    <textarea autofocus=\'autofocus\' class=\'col1of1 height-s\' id=\'comment\' name=\'comment\'><\/textarea>\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/orders/approved_button", "<div class=\'padding-inset-s inline-block\' title=\'{{jed \'Order approved\'/}}\'>\n  <i class=\'fa fa-thumbs-up\'><\/i>\n<\/div>\n<a class=\'button white\' href=\'{{>url(\'hand_over\')}}\'>\n  <i class=\'fa fa-mail-forward\'><\/i>\n  {{jed \'Hand Over\'/}}\n<\/a>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
@@ -13663,13 +13786,16 @@
 (function($) {$.views.templates("manage/views/orders/edit/swap_user_modal", "<div class=\'modal medium hide fade ui-modal padding-inset-m padding-horizontal-l\' role=\'dialog\' tabindex=\'-1\'>\n  <form>\n    <div class=\'row padding-vertical-m\'>\n      <div class=\'col1of2\'>\n        <h3 class=\'headline-l\'>{{jed \"Change orderer\"/}}<\/h3>\n      <\/div>\n      <div class=\'col1of2\'>\n        <div class=\'float-right\'>\n          <a aria-hidden=\'true\' class=\'modal-close weak\' data-dismiss=\'modal\' title=\'{{jed \"close dialog\"/}}\' type=\'button\'>\n            {{jed \"Cancel\"/}}\n          <\/a>\n          <button class=\'button white text-ellipsis\' type=\'submit\'>\n            {{jed \"Change orderer\"/}}\n          <\/button>\n        <\/div>\n      <\/div>\n    <\/div>\n    <div class=\'padding-vertical-m hidden\' id=\'errors\'>\n      <div class=\'row emboss red text-align-center font-size-m padding-inset-s\'>\n        <strong><\/strong>\n      <\/div>\n    <\/div>\n    <div class=\'row padding-vertical-m\' id=\'user\'>\n      <div class=\'row emboss padding-inset-m\'>\n        <div class=\'col4of9 text-align-center\' id=\'swapped-person\'>\n          <input autocomplete=\'off\' autofocus=\'autofocus\' class=\'width-m\' data-barcode-scanner-target data-prevent-barcode-scanner-submit id=\'user-id\' placeholder=\'{{jed \'Name / ID\'/}}\' type=\'text\'>\n          <div id=\'selected-user\'><\/div>\n        <\/div>\n        <div class=\'col1of9 text-align-center\'>\n          <i class=\'fa fa-exchange icon-xxl\'><\/i>\n        <\/div>\n        <div class=\'col4of9 text-align-center\'>\n          <p class=\'paragraph-s padding-top-xxs margin-top-xxs\'>\n            <strong>\n              {{>firstname}}\n              {{>lastname}}\n            <\/strong>\n          <\/p>\n        <\/div>\n      <\/div>\n    <\/div>\n  <\/form>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/orders/edit/swapped_user", "<div class=\'emboss white padding-inset-xxs\'>\n  <div class=\'row\'>\n    <p class=\'paragraph-s\'>\n      <strong>\n        {{>firstname}}\n        {{>lastname}}\n      <\/strong>\n    <\/p>\n    <div class=\'position-absolute-topright padding-inset-xxs\'>\n      <a class=\'grey padding-inset-xxs\' id=\'remove-user\'>\n        <i class=\'fa fa-times-circle icon-m\'><\/i>\n      <\/a>\n    <\/div>\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/orders/line", "<div class=\'line row focus-hover-thin\' data-id=\'{{>id}}\' data-type=\'order\'>\n  {{include tmpl=\"manage/views/orders/line_\"+state /}}\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
-(function($) {$.views.templates("manage/views/orders/line_approved", "{{partial \'manage/views/users/cell\' user() \'{\"grid\":\"col1of8\"}\'/}}\n<div class=\'col1of8 line-col\'>{{diffToday created_at/}}<\/div>\n<div class=\'col1of8 line-col text-align-center\' data-type=\'lines-cell\'>{{include tmpl=\'manage/views/reservations/cell\'/}}<\/div>\n<div class=\'col1of8 line-col\'>\n  {{>getMaxDuration()}}\n<\/div>\n<div class=\'col2of8 line-col text-align-left\'>\n  <strong>{{jed \"Approved\"/}}<\/strong>\n<\/div>\n<div class=\'col2of8 line-col line-actions\'>\n  <a class=\'button white text-ellipsis\' href=\'{{>user().url(\'hand_over\')}}\'>\n    {{if ~accessRight.atLeastRole(~currentUserRole, \"lending_manager\") }}\n    <i class=\'fa fa-mail-forward\'><\/i>\n    {{jed \"Hand Over\"/}}\n    {{else}}\n    {{jed \"Edit\"/}}\n    {{/if}}\n  <\/a>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
+(function($) {$.views.templates("manage/views/orders/line_approved", "{{partial \'manage/views/users/cell\' user() \'{\"grid\":\"col1of8\"}\'/}}\n<div class=\'col1of8 line-col\'>{{diffToday created_at/}}<\/div>\n<div class=\'col1of8 line-col text-align-center\' data-type=\'lines-cell\'>{{include tmpl=\'manage/views/reservations/cell\'/}}<\/div>\n<div class=\'col1of8 line-col\'>\n  {{>getMaxDuration()}}\n<\/div>\n<div class=\'col2of8 line-col text-align-left\'>\n  <strong>{{jed \"Approved\"/}}<\/strong>\n<\/div>\n<div class=\'col2of8 line-col line-actions\'>\n  {{include tmpl=\'manage/views/orders/actions_approved\'/}}\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/orders/line_closed", "{{partial \'manage/views/users/cell\' user() \'{\"grid\":\"col1of8\"}\'/}}\n<div class=\'col1of8 line-col\'>{{diffToday created_at/}}<\/div>\n<div class=\'col1of8 line-col text-align-center\' data-type=\'lines-cell\'>{{include tmpl=\'manage/views/reservations/cell\'/}}<\/div>\n<div class=\'col1of8 line-col\'>\n  {{>getMaxDuration()}}\n<\/div>\n<div class=\'col2of8 line-col text-align-left\'>\n  <strong>{{jed \"Closed\"/}}<\/strong>\n  {{jed \"Contract\"/}}\n  {{>compact_id}}\n<\/div>\n<div class=\'col2of8 line-col line-actions\'>\n  <div class=\'multibutton\'>\n    <a class=\'button white text-ellipsis\' href=\'{{>url()}}\' target=\'_blank\'>\n      <i class=\'fa fa-file\'><\/i>\n      {{jed \"Contract\"/}}\n    <\/a>\n    <div class=\'dropdown-holder inline-block\'>\n      <div class=\'button white dropdown-toggle\'>\n        <div class=\'arrow down\'><\/div>\n      <\/div>\n      <ul class=\'dropdown right\'>\n        <li>\n          <a class=\'dropdown-item\' href=\'{{>url(\'value_list\')}}\' target=\'_blank\'>\n            <i class=\'fa fa-list-ol\'><\/i>\n            {{jed \"Value List\"/}}\n          <\/a>\n        <\/li>\n        <li>\n          <a class=\'dropdown-item\' href=\'{{>url(\'picking_list\')}}\' target=\'_blank\'>\n            <i class=\'fa fa-list-ol\'><\/i>\n            {{jed \"Picking List\"/}}\n          <\/a>\n        <\/li>\n      <\/ul>\n    <\/div>\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/orders/line_rejected", "{{partial \'manage/views/users/cell\' user() \'{\"grid\":\"col1of8\"}\'/}}\n<div class=\'col1of8 line-col\'>{{diffToday created_at/}}<\/div>\n<div class=\'col1of8 line-col text-align-center\' data-type=\'lines-cell\'>{{include tmpl=\'manage/views/reservations/cell\'/}}<\/div>\n<div class=\'col1of8 line-col\'>\n  {{>getMaxDuration()}}\n<\/div>\n<div class=\'col1of8 line-col text-align-left\'>\n  <strong>{{jed \"Rejected\"/}}<\/strong>\n<\/div>\n<div class=\'col3of8 line-col line-actions\' style=\'text-align: left\'>{{>reject_reason}}<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/orders/line_signed", "{{partial \'manage/views/users/cell\' user() \'{\"grid\":\"col1of8\"}\'/}}\n<div class=\'col1of8 line-col\'>{{diffToday created_at/}}<\/div>\n<div class=\'col1of8 line-col text-align-center\' data-type=\'lines-cell\'>{{include tmpl=\'manage/views/reservations/cell\'/}}<\/div>\n<div class=\'col1of8 line-col\'>\n  {{>getMaxDuration()}}\n<\/div>\n<div class=\'col2of8 line-col text-align-left\'>\n  <strong>{{jed \"Signed\"/}}<\/strong>\n  {{jed \"Contract\"/}}\n  {{>compact_id}}\n<\/div>\n<div class=\'col2of8 line-col line-actions\'>\n  <div class=\'multibutton\'>\n    {{if ~accessRight.atLeastRole(~currentUserRole, \"lending_manager\") }}\n    <a class=\'button white text-ellipsis\' href=\'{{>user().url(\'take_back\')}}\'>\n      <i class=\'fa fa-mail-reply\'><\/i>\n      {{jed \"Take Back\"/}}\n    <\/a>\n    <div class=\'dropdown-holder inline-block\'>\n      <div class=\'button white dropdown-toggle\'>\n        <div class=\'arrow down\'><\/div>\n      <\/div>\n      <ul class=\'dropdown right\'>\n        <li>\n          <a class=\'dropdown-item\' href=\'{{>url()}}\' target=\'_blank\'>\n            <i class=\'fa fa-file-alt\'><\/i>\n            {{jed \"Contract\"/}}\n          <\/a>\n        <\/li>\n        <li>\n          <a class=\'dropdown-item\' href=\'{{>url(\'value_list\')}}\' target=\'_blank\'>\n            <i class=\'fa fa-list-ol\'><\/i>\n            {{jed \"Value List\"/}}\n          <\/a>\n        <\/li>\n        <li>\n          <a class=\'dropdown-item\' href=\'{{>url(\'picking_list\')}}\' target=\'_blank\'>\n            <i class=\'fa fa-list-ol\'><\/i>\n            {{jed \"Picking List\"/}}\n          <\/a>\n        <\/li>\n      <\/ul>\n    <\/div>\n    {{else}}\n    <a class=\'button white text-ellipsis\' href=\'{{>url()}}\' target=\'_blank\'>\n      <i class=\'fa fa-file-alt\'><\/i>\n      {{jed \"Contract\"/}}\n    <\/a>\n    <div class=\'dropdown-holder inline-block\'>\n      <div class=\'button white dropdown-toggle\'>\n        <div class=\'arrow down\'><\/div>\n      <\/div>\n      <ul class=\'dropdown right\'>\n        <li>\n          <a class=\'dropdown-item\' href=\'{{>url(\'value_list\')}}\' target=\'_blank\'>\n            <i class=\'fa fa-list-ol\'><\/i>\n            {{jed \"Value List\"/}}\n          <\/a>\n        <\/li>\n        <li>\n          <a class=\'dropdown-item\' href=\'{{>url(\'picking_list\')}}\' target=\'_blank\'>\n            <i class=\'fa fa-list-ol\'><\/i>\n            {{jed \"Picking List\"/}}\n          <\/a>\n        <\/li>\n      <\/ul>\n    <\/div>\n    {{/if}}\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
-(function($) {$.views.templates("manage/views/orders/line_submitted", "{{partial \'manage/views/users/cell\' user() \'{\"grid\":\"col1of8\"}\'/}}\n<div class=\'col1of8 line-col\'>{{diffToday created_at/}}<\/div>\n<div class=\'col1of8 line-col text-align-center\' data-type=\'lines-cell\'>{{include tmpl=\'manage/views/reservations/cell\'/}}<\/div>\n<div class=\'col1of8 line-col\'>\n  {{>getMaxDuration()}}\n<\/div>\n<div class=\'col2of8 line-col text-align-left\'>{{include tmpl=\'manage/views/purposes/cell\'/}}<\/div>\n<div class=\'col2of8 line-col line-actions line-actions-column\'>\n  <div class=\'multibutton\'>\n    <a class=\'button white text-ellipsis\' data-order-approve>\n      <i class=\'fa fa-thumbs-up\'><\/i>\n      {{if to_be_verified()}}\n      {{jed \"Verify\"/}} + {{jed \"Approve\"/}}\n      {{else}}\n      {{jed \"Approve\"/}}\n      {{/if}}\n    <\/a>\n    <div class=\'dropdown-holder inline-block\'>\n      <div class=\'button white dropdown-toggle\'>\n        <div class=\'arrow down\'><\/div>\n      <\/div>\n      <ul class=\'dropdown right\'>\n        <li>\n          <a class=\'dropdown-item\' href=\'{{>editPath()}}\'>\n            <i class=\'fa fa-edit\'><\/i>\n            {{jed \"Edit\"/}}\n          <\/a>\n        <\/li>\n        <li>\n          <a class=\'dropdown-item red\' data-order-reject>\n            <i class=\'fa fa-thumbs-down\'><\/i>\n            {{jed \"Reject\"/}}\n          <\/a>\n        <\/li>\n      <\/ul>\n    <\/div>\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
+(function($) {$.views.templates("manage/views/orders/line_submitted", "{{partial \'manage/views/users/cell\' user() \'{\"grid\":\"col1of8\"}\'/}}\n<div class=\'col1of8 line-col\'>{{diffToday created_at/}}<\/div>\n<div class=\'col1of8 line-col text-align-center\' data-type=\'lines-cell\'>{{include tmpl=\'manage/views/reservations/cell\'/}}<\/div>\n<div class=\'col1of8 line-col\'>\n  {{>getMaxDuration()}}\n<\/div>\n<div class=\'col2of8 line-col text-align-left\'>{{include tmpl=\'manage/views/purposes/cell\'/}}<\/div>\n<div class=\'col2of8 line-col line-actions line-actions-column\'>\n  {{include tmpl=\'manage/views/orders/actions_submitted\'/}}\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/orders/reject_modal", "<div class=\'modal medium hide fade ui-modal padding-inset-m padding-horizontal-l\' role=\'dialog\' tabindex=\'-1\'>\n  <form action=\'/manage/{{current_inventory_pool_id/}}/orders/{{>id}}/reject\' method=\'post\'>\n    {{csrf_token/}}\n    <div class=\'row padding-vertical-m\'>\n      <div class=\'col1of2\'>\n        <h3 class=\'headline-l\'>{{jed \"Reject order\"/}}<\/h3>\n        <h3 class=\'headline-s light\'>\n          {{>user().firstname}}\n          {{>user().lastname}}\n        <\/h3>\n      <\/div>\n      <div class=\'col1of2\'>\n        <div class=\'float-right\'>\n          <a aria-hidden=\'true\' class=\'modal-close weak\' data-dismiss=\'modal\' title=\'{{jed \"close dialog\"/}}\' type=\'button\'>\n            {{jed \"Cancel\"/}}\n          <\/a>\n          <button class=\'button red\' type=\'submit\'>\n            <i class=\'fa fa-thumbs-down\'><\/i>\n            {{jed \'Reject\'/}}\n          <\/button>\n        <\/div>\n      <\/div>\n    <\/div>\n    <div class=\'row margin-top-m\'>\n      <div class=\'separated-bottom padding-bottom-m margin-bottom-m\'>\n        <div class=\'row margin-bottom-s emboss padding-inset-s\'>\n          <p class=\'paragraph-s\'>{{>concatenatedPurposes()}}<\/p>\n        <\/div>\n      <\/div>\n      <div class=\'modal-body\'>\n        {{for groupedLinesByDateRange(true)}}\n        <div class=\'padding-bottom-m margin-bottom-m no-last-child-margin\'>\n          <div class=\'row margin-bottom-s\'>\n            <div class=\'col1of2\'>\n              <p>\n                {{date start_date/}}{{if start_time}} <strong>{{>start_time.substr(0, 5)}}<\/strong>{{/if}}\n                -\n                {{date end_date/}}{{if end_time}} <strong>{{>end_time.substr(0, 5)}}<\/strong>{{/if}}\n              <\/p>\n            <\/div>\n            <div class=\'col1of2 text-align-right\'>\n              <strong>{{diffDatesInDays start_date end_date start_time end_time/}}<\/strong>\n            <\/div>\n          <\/div>\n          {{for reservations}}\n          <div class=\'row\'>\n            <div class=\'col1of8 text-align-center\'>\n              <div class=\'paragraph-s\'>\n                {{if subreservations}}\n                {{sum subreservations \"quantity\"/}}\n                {{else}}\n                {{> quantity}}\n                {{/if}}\n              <\/div>\n            <\/div>\n            <div class=\'col7of8\'>\n              <div class=\'paragraph-s\'>\n                <strong>{{>model().name()}}<\/strong>\n              <\/div>\n            <\/div>\n          <\/div>\n          {{/for}}\n        <\/div>\n        {{/for}}\n      <\/div>\n    <\/div>\n    <div class=\'row separated-top padding-top-m\'>\n      <div class=\'col1of1 padding-bottom-s\'>\n        <p>{{jed \"Write a comment. The comment will be part of the rejection e-mail.\"/}}<\/p>\n      <\/div>\n      <textarea autofocus=\'autofocus\' class=\'col1of1 height-s\' id=\'rejection-comment\' name=\'comment\'><\/textarea>\n    <\/div>\n  <\/form>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/orders/rejected_button", "{{jed \"Rejected\"/}}\n<i class=\'fa fa-thumbs-down\'><\/i>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
+(function($) {$.views.templates("manage/views/orders/table/article", "{{if quantity > 1}}<span class=\'order-quantity\'>{{>quantity}} &times;<\/span> {{/if}}{{>name}}\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
+(function($) {$.views.templates("manage/views/orders/table/content", "<div class=\'orders-table-row\'>\n  <div class=\'order-person\'>\n    {{partial \'manage/views/users/cell\' user() \'{\"grid\":\"order-user\"}\'/}}\n    <div class=\'order-note\'>{{diffToday created_at/}}<\/div>\n  <\/div>\n  {{if articles().length > 1}}\n  <div>\n    <button aria-controls=\'order-articles-{{>id}}\' aria-expanded=\'{{if ~expanded}}true{{else}}false{{/if}}\' class=\'order-toggle\' data-order-toggle type=\'button\'>\n      <i class=\'fa fa-chevron-right\'><\/i>\n      <strong>{{include tmpl=\'manage/views/reservations/cell\'/}}<\/strong>\n    <\/button>\n    <div class=\'order-note order-names text-ellipsis\' title=\'{{>articleNames()}}\'>{{>articleNames()}}<\/div>\n  <\/div>\n  {{else}}\n  <div>{{for articles()}}{{include tmpl=\'manage/views/orders/table/article\'/}}{{/for}}<\/div>\n  {{/if}}\n  {{for period()}}\n  <div>\n    {{weekdayAndDate start_date/}} <strong>{{timeOfDay start_time/}}<\/strong>\n    {{if count > 1}}<div class=\'order-note\'>{{>countText}}<\/div>{{/if}}\n  <\/div>\n  <div>\n    {{if several_days}}{{weekdayAndDate end_date/}}{{/if}} <strong>{{timeOfDay end_time/}}<\/strong>\n    {{if count == 1}}<div class=\'order-note\'>{{>duration}}<\/div>{{/if}}\n  <\/div>\n  {{/for}}\n  <div class=\'order-purpose\'>{{include tmpl=\'manage/views/purposes/cell\'/}}<\/div>\n  {{if state == \'submitted\'}}\n  <div><span class=\'order-state orange\'>{{jed \"Pending\"/}}<\/span><\/div>\n  <div class=\'line-actions\'>{{include tmpl=\'manage/views/orders/actions_submitted\'/}}<\/div>\n  {{else state == \'approved\'}}\n  <div><span class=\'order-state green\'>{{jed \"Approved\"/}}<\/span><\/div>\n  <div class=\'line-actions\'>{{include tmpl=\'manage/views/orders/actions_approved\'/}}<\/div>\n  {{else state == \'rejected\'}}\n  <div class=\'order-rejected\'>\n    <span class=\'order-state red\'>{{jed \"Rejected\"/}}<\/span>\n    {{if reject_reason}}<div class=\'order-note\'>{{>reject_reason}}<\/div>{{/if}}\n  <\/div>\n  {{/if}}\n<\/div>\n{{if articles().length > 1}}\n<div class=\'order-articles\' id=\'order-articles-{{>id}}\' {{if !~expanded}}hidden{{/if}}>\n  {{for articles()}}\n  <div class=\'orders-table-row\'>\n    <div><\/div>\n    <div>{{include tmpl=\'manage/views/orders/table/article\'/}}<\/div>\n    <div>{{weekdayAndDate start_date/}} <strong>{{timeOfDay start_time/}}<\/strong><\/div>\n    <div>{{if several_days}}{{weekdayAndDate end_date/}}{{/if}} <strong>{{timeOfDay end_time/}}<\/strong><\/div>\n  <\/div>\n  {{/for}}\n<\/div>\n{{/if}}\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
+(function($) {$.views.templates("manage/views/orders/table/line", "<div class=\'line order-line focus-hover-thin\' data-id=\'{{>id}}\' data-type=\'order\'>\n  {{include tmpl=\'manage/views/orders/table/content\'/}}\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/purposes/cell", "{{if concatenatedPurposes().length > 60}}\n<span class=\'tooltip\' data-tooltip-template=\'manage/views/purposes/tooltip\' title=\'{{>concatenatedPurposes()}}\'>\n  {{truncate concatenatedPurposes() 60 \"...\"/}}\n<\/span>\n{{else}}\n{{> concatenatedPurposes()}}\n{{/if}}\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/purposes/tooltip", "<div class=\'width-xl padding-inset-s\'>\n  <p class=\'paragraph-s\'>{{>content}}<\/p>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/reservations/add/adding", "<div class=\'emboss blue padding-inset-s\'>\n  <p class=\'paragraph-s\'>\n    <img class=\'margin-right-s max-width-micro\' src=\'/assets/loading-4eebf3d6e9139e863f2be8c14cad4638df21bf050cea16117739b3431837ee0a.gif\'>\n    <strong>\n      {{jed \"Adding item\"/}}\n    <\/strong>\n  <\/p>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
