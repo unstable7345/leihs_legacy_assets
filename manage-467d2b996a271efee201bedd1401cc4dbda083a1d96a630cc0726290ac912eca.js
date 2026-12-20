@@ -9466,8 +9466,9 @@
           };
         })(this)
       });
-      this.pagination = new App.OrdersPaginationController({
-        el: this.list,
+      this.pages = new App.ListPagesController({
+        el: this.el.find("#list-pages"),
+        storageKey: "ordersPerPage",
         fetch: this.fetch
       });
       this.search = new App.ListSearchController({
@@ -9493,21 +9494,37 @@
     }
 
     OrdersIndexController.prototype.reset = function() {
-      this.orders = {};
-      this.finished = false;
-      this.list.html(App.Render("manage/views/lists/loading"));
-      this.fetch(1, this.list);
-      return this.pagination.page = 1;
+      this.pages.page = 1;
+      return this.fetch();
     };
 
-    OrdersIndexController.prototype.fetch = function(page, target) {
-      return this.fetchOrders(page).done((function(_this) {
-        return function() {
-          return _this.fetchUsers(page).done(function() {
-            return _this.fetchReservations(page, function() {
-              return _this.fetchArticles(page, function() {
-                if (_this.orders[page]) {
-                  return _this.render(target, _this.orders[page], page);
+    OrdersIndexController.prototype.fetch = function() {
+      var request;
+      request = this.request = {};
+      this.list.html(App.Render("manage/views/lists/loading"));
+      return this.fetchOrders().done((function(_this) {
+        return function(data, status, xhr) {
+          var datum, orders;
+          if (request !== _this.request) {
+            return;
+          }
+          if (!_this.pages.set(JSON.parse(xhr.getResponseHeader("X-Pagination")))) {
+            return;
+          }
+          orders = (function() {
+            var i, len, results;
+            results = [];
+            for (i = 0, len = data.length; i < len; i++) {
+              datum = data[i];
+              results.push(App.Order.find(datum.id));
+            }
+            return results;
+          })();
+          return _this.fetchUsers(orders).done(function() {
+            return _this.fetchReservations(orders, function() {
+              return _this.fetchArticles(orders, function() {
+                if (request === _this.request) {
+                  return _this.render(orders);
                 }
               });
             });
@@ -9516,12 +9533,12 @@
       })(this));
     };
 
-    OrdersIndexController.prototype.fetchOrders = function(page) {
+    OrdersIndexController.prototype.fetchOrders = function() {
       var data;
       data = $.extend(this.tabs.getData(), $.extend(this.filter.getData(), {
-        disable_total_count: true,
         search_term: this.search.term(),
-        page: page,
+        page: this.pages.page,
+        per_page: this.pages.perPage,
         range: this.range.get(),
         order_by_created_at_group_by_user: true
       }));
@@ -9537,34 +9554,16 @@
       }
       return App.Order.ajaxFetch({
         data: $.param(data)
-      }).done((function(_this) {
-        return function(data, status, xhr) {
-          var datum, orders;
-          _this.pagination.set(JSON.parse(xhr.getResponseHeader("X-Pagination")));
-          if (data.length === 0) {
-            _this.finished = true;
-          }
-          orders = (function() {
-            var i, len, results;
-            results = [];
-            for (i = 0, len = data.length; i < len; i++) {
-              datum = data[i];
-              results.push(App.Order.find(datum.id));
-            }
-            return results;
-          })();
-          return _this.orders[page] = orders;
-        };
-      })(this));
+      });
     };
 
-    OrdersIndexController.prototype.fetchReservations = function(page, callback) {
+    OrdersIndexController.prototype.fetchReservations = function(orders, callback) {
       var done, ids;
-      ids = _.map(this.orders[page], function(o) {
+      ids = _.map(orders, function(o) {
         return o.id;
       });
       if (!ids.length) {
-        callback();
+        return callback();
       }
       done = _.after(Math.ceil(ids.length / 50), callback);
       return _(ids).each_slice(50, (function(_this) {
@@ -9578,9 +9577,9 @@
       })(this));
     };
 
-    OrdersIndexController.prototype.fetchArticles = function(page, callback) {
+    OrdersIndexController.prototype.fetchArticles = function(orders, callback) {
       var done, i, j, key, klass, len, len1, missing, ref, ref1, request, requests, reservations, results;
-      reservations = _.flatten(_.map(this.orders[page], function(o) {
+      reservations = _.flatten(_.map(orders, function(o) {
         return o.reservations().all();
       }));
       missing = function(klass, key) {
@@ -9615,9 +9614,9 @@
       return results;
     };
 
-    OrdersIndexController.prototype.fetchUsers = function(page) {
+    OrdersIndexController.prototype.fetchUsers = function(orders) {
       var ids;
-      ids = _.filter(_.map(this.orders[page], function(c) {
+      ids = _.filter(_.map(orders, function(c) {
         return c.user_id;
       }), function(id) {
         return App.User.exists(id) == null;
@@ -9653,16 +9652,8 @@
       })(this));
     };
 
-    OrdersIndexController.prototype.render = function(target, data, page) {
-      var nextPage;
-      target.removeClass('loading-page');
-      target.html(App.Render("manage/views/orders/table/line", data, this.renderOptions()));
-      if (!this.finished && $('.loading-page').length === 0) {
-        nextPage = page + 1;
-        this.list.append(App.Render("manage/views/lists/loading_page", nextPage, {
-          page: nextPage
-        }));
-      }
+    OrdersIndexController.prototype.render = function(orders) {
+      this.list.html(orders.length ? App.Render("manage/views/orders/table/line", orders, this.renderOptions()) : App.Render("manage/views/lists/no_results"));
       return this.updateToggleAll();
     };
 
@@ -12244,6 +12235,110 @@
 (function() {
   var bind = function(fn, me){ return function(){ return fn.apply(me, arguments); }; },
     extend = function(child, parent) { for (var key in parent) { if (hasProp.call(parent, key)) child[key] = parent[key]; } function ctor() { this.constructor = child; } ctor.prototype = parent.prototype; child.prototype = new ctor(); child.__super__ = parent.prototype; return child; },
+    hasProp = {}.hasOwnProperty,
+    indexOf = [].indexOf || function(item) { for (var i = 0, l = this.length; i < l; i++) { if (i in this && this[i] === item) return i; } return -1; };
+
+  window.App.ListPagesController = (function(superClass) {
+    extend(ListPagesController, superClass);
+
+    ListPagesController.sizes = [10, 20, 50, 100];
+
+    ListPagesController.prototype.events = {
+      "click [data-go-to-page]": "goToPage",
+      "change [name='per_page']": "changePerPage"
+    };
+
+    function ListPagesController() {
+      this.show = bind(this.show, this);
+      this.changePerPage = bind(this.changePerPage, this);
+      this.goToPage = bind(this.goToPage, this);
+      this.render = bind(this.render, this);
+      this.set = bind(this.set, this);
+      this.totalPages = bind(this.totalPages, this);
+      var saved;
+      ListPagesController.__super__.constructor.apply(this, arguments);
+      this.page = 1;
+      this.totalCount = 0;
+      saved = (function() {
+        try {
+          return parseInt(localStorage.getItem(this.storageKey), 10);
+        } catch (error) {}
+      }).call(this);
+      this.perPage = indexOf.call(ListPagesController.sizes, saved) >= 0 ? saved : 20;
+    }
+
+    ListPagesController.prototype.totalPages = function() {
+      return Math.ceil(this.totalCount / this.perPage);
+    };
+
+    ListPagesController.prototype.set = function(data) {
+      this.totalCount = data.total_count;
+      if (this.page > 1 && this.page > this.totalPages()) {
+        this.page = Math.max(1, this.totalPages());
+        this.fetch();
+        return false;
+      }
+      this.render();
+      return true;
+    };
+
+    ListPagesController.prototype.render = function() {
+      var first, last, size;
+      if (!this.totalCount) {
+        return this.el.empty();
+      }
+      first = (this.page - 1) * this.perPage + 1;
+      last = Math.min(this.page * this.perPage, this.totalCount);
+      return this.el.html(App.Render("manage/views/lists/pages", {
+        page: this.page,
+        totalPages: this.totalPages(),
+        rangeText: _jed("%s–%s of %s", [first, last, this.totalCount]),
+        pageText: _jed("Page %s of %s", [this.page, this.totalPages()]),
+        sizes: (function() {
+          var i, len, ref, results;
+          ref = ListPagesController.sizes;
+          results = [];
+          for (i = 0, len = ref.length; i < len; i++) {
+            size = ref[i];
+            results.push({
+              size: size,
+              selected: size === this.perPage
+            });
+          }
+          return results;
+        }).call(this)
+      }));
+    };
+
+    ListPagesController.prototype.goToPage = function(e) {
+      this.page = $(e.currentTarget).data("go-to-page");
+      return this.show();
+    };
+
+    ListPagesController.prototype.changePerPage = function(e) {
+      var firstIndex;
+      firstIndex = (this.page - 1) * this.perPage;
+      this.perPage = parseInt($(e.currentTarget).val(), 10);
+      this.page = Math.floor(firstIndex / this.perPage) + 1;
+      try {
+        localStorage.setItem(this.storageKey, this.perPage);
+      } catch (error) {}
+      return this.show();
+    };
+
+    ListPagesController.prototype.show = function() {
+      window.scrollTo(0, 0);
+      return this.fetch();
+    };
+
+    return ListPagesController;
+
+  })(Spine.Controller);
+
+}).call(this);
+(function() {
+  var bind = function(fn, me){ return function(){ return fn.apply(me, arguments); }; },
+    extend = function(child, parent) { for (var key in parent) { if (hasProp.call(parent, key)) child[key] = parent[key]; } function ctor() { this.constructor = child; } ctor.prototype = parent.prototype; child.prototype = new ctor(); child.__super__ = parent.prototype; return child; },
     hasProp = {}.hasOwnProperty;
 
   window.App.ListPaginationController = (function(superClass) {
@@ -13758,6 +13853,7 @@
 (function($) {$.views.templates("manage/views/lists/loading_page", "<span class=\'page loading-page\' data-page=\'{{> ~page}}\'>\n  <div class=\'height-s\'><\/div>\n  <img class=\'margin-horziontal-auto margin-top-xxl margin-bottom-xxl\' src=\'/assets/loading-4eebf3d6e9139e863f2be8c14cad4638df21bf050cea16117739b3431837ee0a.gif\'>\n  <div class=\'height-s\'><\/div>\n<\/span>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/lists/no_results", "<div class=\'height-s\'><\/div>\n<h3 class=\'headline-s light padding-inset-xl text-align-center\'>\n  {{jed \"No entries found\"/}}\n<\/h3>\n<div class=\'height-s\'><\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/lists/page", "<span class=\'page\' data-page=\'{{> ~page}}\'>\n  {{for ~entries}}\n  <div class=\'line\'><\/div>\n  {{/for}}\n<\/span>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
+(function($) {$.views.templates("manage/views/lists/pages", "<div class=\'list-pages\'>\n  <div>{{>rangeText}}<\/div>\n  <div class=\'list-pages-buttons\'>\n    {{if totalPages > 1}}\n    <button class=\'button white small\' data-go-to-page=\'{{>page - 1}}\' {{if page == 1}}disabled{{/if}} type=\'button\'>\n      <i class=\'fa fa-chevron-left\'><\/i> {{jed \"Previous\"/}}\n    <\/button>\n    <span>{{>pageText}}<\/span>\n    <button class=\'button white small\' data-go-to-page=\'{{>page + 1}}\' {{if page == totalPages}}disabled{{/if}} type=\'button\'>\n      {{jed \"Next\"/}} <i class=\'fa fa-chevron-right\'><\/i>\n    <\/button>\n    {{/if}}\n  <\/div>\n  <label>\n    {{jed \"Per page\"/}}\n    <select autocomplete=\'off\' name=\'per_page\'>\n      {{for sizes}}<option value=\'{{>size}}\' {{if selected}}selected{{/if}}>{{>size}}<\/option>{{/for}}\n    <\/select>\n  <\/label>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/models/explorative_add_line", "<div class=\'line row focus-hover-thin{{if availability().maxAvailableForGroups(~startDate, ~endDate, ~groupIds) <= 0}} grayed-out{{/if}}\' data-id=\'{{>id}}\' data-type=\'model\'>\n  <div class=\'col1of10 line-col no-padding text-align-center\'>\n    <div class=\'table\'>\n      <div class=\'table-row\'>\n        <div class=\'table-cell vertical-align-middle\'>\n          <img class=\'max-width-xxs max-height-xxs\' src=\'/models/{{>id}}/image_thumb\'>\n        <\/div>\n      <\/div>\n    <\/div>\n  <\/div>\n  <div class=\'col5of10 line-col text-align-left\'>\n    {{if is_package}}\n    <div class=\'grey-text\'>{{jed \'Package\'/}}<\/div>\n    {{/if}}\n    <strong>\n      {{> name()}}\n    <\/strong>\n  <\/div>\n  <div class=\'col2of10 line-col no-padding text-align-center\'>\n    <span title=\'{{jed \'Available for borrower\'/}}\'>{{>availability().maxAvailableForGroups(~startDate, ~endDate, ~groupIds)}}<\/span>\n    <span title=\'{{jed \'Available in total\'/}}\'>({{>availability().maxAvailableInTotal(~startDate, ~endDate)}})<\/span>\n    /\n    <span title=\'{{jed \'Borrowable items\'/}}\'>{{>availability().total_rentable}}<\/span>\n  <\/div>\n  <div class=\'col2of10 line-col line-actions padding-right-s text-align-center\'>\n    <a class=\'button white\' data-type=\'select\'>\n      {{jed \"Select\"/}}\n    <\/a>\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/models/form/accessory_inline_entry", "<div class=\'row line font-size-xs focus-hover-thin\' data-new data-type=\'inline-entry\'>\n  <input name=\'model[accessories_attributes][{{>~uid}}][inventory_pool_toggle]\' type=\'hidden\' value=\'0,{{current_inventory_pool_id/}}\'>\n  <label class=\'line-col col1of10 text-align-center no-padding\'>\n    <input autocomplete=\'off\' checked name=\'model[accessories_attributes][{{>~uid}}][inventory_pool_toggle]\' type=\'checkbox\' value=\'1,{{current_inventory_pool_id/}}\'>\n  <\/label>\n  <div class=\'line-col col6of10 text-align-left\'>\n    {{>name}}\n    <input name=\'model[accessories_attributes][{{>~uid}}][name]\' type=\'hidden\' value=\'{{>name}}\'>\n  <\/div>\n  <div class=\'line-col col3of10 text-align-right\'>\n    <button class=\'button small inset\' data-remove>Remove<\/button>\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
 (function($) {$.views.templates("manage/views/models/form/allocation_inline_entry", "<div class=\'row line font-size-xs focus-hover-thin\' data-new data-type=\'inline-entry\'>\n  <input name=\'model[partitions_attributes][{{>~uid}}][group_id]\' type=\'hidden\' value=\'{{>id}}\'>\n  <div class=\'line-col col3of5 text-align-left\' data-name=\'{{>name}}\'>\n    <a class=\'blue\' href=\'{{>url()}}/edit\'>\n      {{>name}}\n    <\/a>\n  <\/div>\n  <div class=\'line-col col1of5 text-align-center\'>\n    <input autocomplete=\'off\' class=\'width-xs small text-align-center\' name=\'model[partitions_attributes][{{>~uid}}][quantity]\' type=\'text\' value=\'1\'>\n  <\/div>\n  <div class=\'line-col col1of5 text-align-right\'>\n    <button class=\'button small inset\' data-remove>{{jed \"Remove\"/}}<\/button>\n  <\/div>\n<\/div>\n");})((typeof jQuery !== "undefined" && jQuery !== null) ? jQuery : {views: jsviews});
