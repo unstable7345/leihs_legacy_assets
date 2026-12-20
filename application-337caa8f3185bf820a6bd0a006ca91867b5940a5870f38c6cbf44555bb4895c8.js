@@ -59046,6 +59046,24 @@ This script provides functionalities for the interactivity with the topbar searc
     }
   };
 
+  App.Dates = {
+    weekdayAndDate: function(date) {
+      var format;
+      format = i18n.date.L;
+      if (moment(date).year() === moment().year()) {
+        format = format.replace(/[^DM]*YYYY[^DM]*/, "");
+      }
+      return moment(date).format("ddd " + format);
+    },
+    timeOfDay: function(time) {
+      if (time) {
+        return time.substr(0, 5);
+      } else {
+        return "";
+      }
+    }
+  };
+
   $.views.tags({
     diffDates: function(firstDate, secondDate) {
       if (moment(secondDate).startOf("day").diff(moment(firstDate).startOf("day"), "days") < 1) {
@@ -59084,19 +59102,10 @@ This script provides functionalities for the interactivity with the topbar searc
       return moment(date).format("dddd");
     },
     weekdayAndDate: function(date) {
-      var format;
-      format = i18n.date.L;
-      if (moment(date).year() === moment().year()) {
-        format = format.replace(/[^DM]*YYYY[^DM]*/, "");
-      }
-      return moment(date).format("ddd " + format);
+      return App.Dates.weekdayAndDate(date);
     },
     timeOfDay: function(time) {
-      if (time) {
-        return time.substr(0, 5);
-      } else {
-        return "";
-      }
+      return App.Dates.timeOfDay(time);
     },
     dateAndTime: function(date) {
       return ($.views.tags.diffToday.render(date)) + " " + (moment(date).format("LT"));

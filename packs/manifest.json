@@ -1,24 +1,24 @@
 {
-  "application.js": "/assets/packs/js/application-ef2d04922b86ac2db51d.js",
-  "application.js.map": "/assets/packs/js/application-ef2d04922b86ac2db51d.js.map",
+  "application.js": "/assets/packs/js/application-1b2e73ac71a0b7f384a0.js",
+  "application.js.map": "/assets/packs/js/application-1b2e73ac71a0b7f384a0.js.map",
   "entrypoints": {
     "application": {
       "js": [
-        "/assets/packs/js/application-ef2d04922b86ac2db51d.js"
+        "/assets/packs/js/application-1b2e73ac71a0b7f384a0.js"
       ],
       "js.map": [
-        "/assets/packs/js/application-ef2d04922b86ac2db51d.js.map"
+        "/assets/packs/js/application-1b2e73ac71a0b7f384a0.js.map"
       ]
     },
     "server_rendering": {
       "js": [
-        "/assets/packs/js/server_rendering-104c5c2f14e9d3c6dde7.js"
+        "/assets/packs/js/server_rendering-0f330ec02e276ff3d9af.js"
       ],
       "js.map": [
-        "/assets/packs/js/server_rendering-104c5c2f14e9d3c6dde7.js.map"
+        "/assets/packs/js/server_rendering-0f330ec02e276ff3d9af.js.map"
       ]
     }
   },
-  "server_rendering.js": "/assets/packs/js/server_rendering-104c5c2f14e9d3c6dde7.js",
-  "server_rendering.js.map": "/assets/packs/js/server_rendering-104c5c2f14e9d3c6dde7.js.map"
+  "server_rendering.js": "/assets/packs/js/server_rendering-0f330ec02e276ff3d9af.js",
+  "server_rendering.js.map": "/assets/packs/js/server_rendering-0f330ec02e276ff3d9af.js.map"
 }
