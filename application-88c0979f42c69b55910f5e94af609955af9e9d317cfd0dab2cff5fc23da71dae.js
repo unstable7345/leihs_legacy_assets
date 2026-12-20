@@ -58551,7 +58551,8 @@ This script provides functionalities for the interactivity with the topbar searc
           type: "GET",
           dataType: "json",
           data: {
-            ids: delegator_user_ids
+            ids: delegator_user_ids,
+            paginate: false
           }
         }).done(function(data) {
           var datum, i, len;

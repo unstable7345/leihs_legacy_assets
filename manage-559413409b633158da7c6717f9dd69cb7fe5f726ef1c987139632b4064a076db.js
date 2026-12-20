@@ -9520,7 +9520,7 @@
             }
             return results;
           })();
-          return _this.fetchUsers(orders).done(function() {
+          return _this.fetchUsers(orders, function() {
             return _this.fetchReservations(orders, function() {
               return _this.fetchArticles(orders, function() {
                 if (request === _this.request) {
@@ -9614,40 +9614,38 @@
       return results;
     };
 
-    OrdersIndexController.prototype.fetchUsers = function(orders) {
-      var ids;
-      ids = _.filter(_.map(orders, function(c) {
-        return c.user_id;
-      }), function(id) {
+    OrdersIndexController.prototype.fetchUsers = function(orders, callback) {
+      var done, ids;
+      ids = _.filter(_.uniq(_.map(orders, function(o) {
+        return o.user_id;
+      })), function(id) {
         return App.User.exists(id) == null;
       });
       if (!ids.length) {
-        return {
-          done: (function(_this) {
-            return function(c) {
-              return c();
-            };
-          })(this)
-        };
+        return callback();
       }
-      return App.User.ajaxFetch({
-        data: $.param({
-          ids: _.uniq(ids),
-          all: true
-        })
-      }).done((function(_this) {
-        return function(data) {
-          var datum, users;
-          users = (function() {
-            var i, len, results;
-            results = [];
-            for (i = 0, len = data.length; i < len; i++) {
-              datum = data[i];
-              results.push(App.User.find(datum.id));
-            }
-            return results;
-          })();
-          return App.User.fetchDelegators(users);
+      done = _.after(Math.ceil(ids.length / 50), callback);
+      return _(ids).each_slice(50, (function(_this) {
+        return function(slice) {
+          return App.User.ajaxFetch({
+            data: $.param({
+              ids: slice,
+              all: true,
+              paginate: false
+            })
+          }).done(function(data) {
+            var datum;
+            App.User.fetchDelegators((function() {
+              var i, len, results;
+              results = [];
+              for (i = 0, len = data.length; i < len; i++) {
+                datum = data[i];
+                results.push(App.User.find(datum.id));
+              }
+              return results;
+            })());
+            return done();
+          });
         };
       })(this));
     };
